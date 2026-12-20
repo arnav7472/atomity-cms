@@ -1269,6 +1269,93 @@ describe("ContentEditorCanvas : Issue #85", () => {
     // Step 6: No update request was sent.
     expect(api.updatePost).not.toHaveBeenCalled();
   });
+
+  function existingDoc(fields: Post["fields"]) {
+    return post({ type: "docs", title: "Doc", slug: "doc", fields });
+  }
+
+  it("creates a new Documentation item with a valid Order sent as a number", async () => {
+    api.createPost.mockResolvedValue(
+      post({ id: "p2", type: "docs", title: "Guide", slug: "guide", fields: { section: "Intro", order: 5 } }),
+    );
+    render(<ContentEditorCanvas initialType="docs" />);
+    await screen.findByRole("textbox", { name: "Title" });
+
+    editTitle("Guide");
+    fireEvent.change(document.getElementById("field-section")!, { target: { value: "Intro" } });
+    fireEvent.change(orderInput(), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => expect(api.createPost).toHaveBeenCalledTimes(1));
+    const body = api.createPost.mock.calls[0][0];
+    expect(body.type).toBe("docs");
+    expect(body.fields).toEqual({ section: "Intro", order: 5 });
+    expect(typeof body.fields.order).toBe("number");
+    expect(screen.queryByText(ORDER_ERROR)).toBeNull();
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/content/p2"));
+  });
+
+  it("updates an existing Documentation item with a changed valid Order", async () => {
+    api.getPost.mockResolvedValue(existingDoc({ section: "Intro", order: 2 }));
+    api.updatePost.mockResolvedValue({ ...existingDoc({ section: "Intro", order: 7 }), version: 4 });
+    await loadEditor();
+    expect(orderInput().value).toBe("2");
+
+    fireEvent.change(orderInput(), { target: { value: "7" } });
+    pressSaveShortcut();
+
+    await waitFor(() => expect(api.updatePost).toHaveBeenCalledTimes(1));
+    const [id, body] = api.updatePost.mock.calls[0];
+    expect(id).toBe("p1");
+    expect(body.version).toBe(3);
+    expect(body.fields).toEqual({ section: "Intro", order: 7 });
+    expect(typeof body.fields.order).toBe("number");
+    expect(screen.queryByText(ORDER_ERROR)).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    expect(orderInput().value).toBe("7");
+  });
+
+  it("creates a new Documentation item with an empty optional Order left out of the request", async () => {
+    api.createPost.mockResolvedValue(
+      post({ id: "p2", type: "docs", title: "Guide", slug: "guide", fields: { section: "Intro" } }),
+    );
+    render(<ContentEditorCanvas initialType="docs" />);
+    await screen.findByRole("textbox", { name: "Title" });
+
+    editTitle("Guide");
+    fireEvent.change(document.getElementById("field-section")!, { target: { value: "Intro" } });
+    expect(orderInput().value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+
+    await waitFor(() => expect(api.createPost).toHaveBeenCalledTimes(1));
+    const body = api.createPost.mock.calls[0][0];
+    expect(body.fields).toEqual({ section: "Intro" });
+    expect("order" in body.fields).toBe(false);
+    expect(screen.queryByText(ORDER_ERROR)).toBeNull();
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/content/p2"));
+  });
+
+  it("updates an existing Documentation item after its optional Order is cleared, leaving it out", async () => {
+    api.getPost.mockResolvedValue(existingDoc({ section: "Intro", order: 2 }));
+    api.updatePost.mockResolvedValue({ ...existingDoc({ section: "Intro" }), version: 4 });
+    await loadEditor();
+    expect(orderInput().value).toBe("2");
+
+    fireEvent.change(orderInput(), { target: { value: "" } });
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+    pressSaveShortcut();
+
+    await waitFor(() => expect(api.updatePost).toHaveBeenCalledTimes(1));
+    const [id, body] = api.updatePost.mock.calls[0];
+    expect(id).toBe("p1");
+    expect(body.version).toBe(3);
+    // Empty fields are omitted (not sent as null), matching requestFields' omission rule.
+    expect(body.fields).toEqual({ section: "Intro" });
+    expect("order" in body.fields).toBe(false);
+    expect(screen.queryByText(ORDER_ERROR)).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Unsaved changes")).toBeNull());
+    expect(orderInput().value).toBe("");
+  });
 });
 
 describe("ContentEditorCanvas : returning to the list", () => {
